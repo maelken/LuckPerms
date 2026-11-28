@@ -29,6 +29,7 @@ import me.lucko.luckperms.common.config.ConfigKeys;
 import me.lucko.luckperms.common.context.comparator.ContextSetComparator;
 import me.lucko.luckperms.common.model.InheritanceOrigin;
 import me.lucko.luckperms.common.model.PermissionHolder;
+import me.lucko.luckperms.common.node.AbstractNode;
 import me.lucko.luckperms.common.node.comparator.NodeComparator;
 import me.lucko.luckperms.common.util.Difference;
 import me.lucko.luckperms.common.util.Difference.ChangeType;
@@ -38,10 +39,14 @@ import net.luckperms.api.context.ImmutableContextSet;
 import net.luckperms.api.model.data.DataType;
 import net.luckperms.api.node.Node;
 import net.luckperms.api.node.NodeEqualityPredicate;
+import net.luckperms.api.node.metadata.NodeMetadataKey;
 import net.luckperms.api.node.metadata.types.InheritanceOriginMetadata;
 import net.luckperms.api.node.types.InheritanceNode;
 
 import java.util.Iterator;
+import java.util.Map;
+import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.SortedMap;
 import java.util.SortedSet;
@@ -353,10 +358,33 @@ public class NodeMapMutable extends NodeMapBase {
     @Override
     public Difference<Node> setContent(Iterable<? extends Node> set) {
         Difference<Node> diff = new Difference<>();
-        diff.recordChanges(ChangeType.ADD, set);
 
         this.lock.lock();
         try {
+            for (Node incoming : set) {
+                diff.recordChange(ChangeType.ADD, incoming);
+
+                // Refresh metadata (such as SqlRowId) on logically equal nodes that won't
+                // produce an ADD/REMOVE delta in applyChanges(diff).
+                SortedSet<Node> existingNodes = this.map.get(incoming.getContexts());
+                if (existingNodes instanceof NavigableSet) {
+                    Node existing = ((NavigableSet<Node>) existingNodes).floor(incoming);
+                    if (existing != null && existing.equals(incoming) && !hasEqualMetadata(existing, incoming)) {
+                        Node updated = addInheritanceOrigin(incoming);
+                        existingNodes.remove(existing);
+                        existingNodes.add(updated);
+
+                        if (updated instanceof InheritanceNode && updated.getValue()) {
+                            SortedSet<InheritanceNode> inhNodes = this.inheritanceMap.get(updated.getContexts());
+                            if (inhNodes != null) {
+                                inhNodes.remove(existing);
+                                inhNodes.add((InheritanceNode) updated);
+                            }
+                        }
+                    }
+                }
+            }
+
             for (SortedSet<Node> nodes : this.map.values()) {
                 diff.recordChanges(ChangeType.REMOVE, nodes);
             }
@@ -364,6 +392,34 @@ public class NodeMapMutable extends NodeMapBase {
         } finally {
             this.lock.unlock();
         }
+    }
+
+    private static boolean hasEqualMetadata(Node existing, Node incoming) {
+        if (!(existing instanceof AbstractNode) || !(incoming instanceof AbstractNode)) {
+            return true;
+        }
+
+        Map<NodeMetadataKey<?>, Object> existingMeta = ((AbstractNode<?, ?>) existing).getMetadataMap();
+        Map<NodeMetadataKey<?>, Object> incomingMeta = ((AbstractNode<?, ?>) incoming).getMetadataMap();
+
+        for (Map.Entry<NodeMetadataKey<?>, Object> entry : incomingMeta.entrySet()) {
+            NodeMetadataKey<?> key = entry.getKey();
+            if (InheritanceOriginMetadata.KEY.equals(key)) {
+                continue;
+            }
+            if (!Objects.equals(existingMeta.get(key), entry.getValue())) {
+                return false;
+            }
+        }
+        for (NodeMetadataKey<?> key : existingMeta.keySet()) {
+            if (InheritanceOriginMetadata.KEY.equals(key)) {
+                continue;
+            }
+            if (!incomingMeta.containsKey(key)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

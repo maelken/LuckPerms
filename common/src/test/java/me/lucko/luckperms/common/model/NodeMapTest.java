@@ -38,6 +38,7 @@ import net.luckperms.api.context.ImmutableContextSet;
 import net.luckperms.api.model.data.DataType;
 import net.luckperms.api.node.Node;
 import net.luckperms.api.node.NodeType;
+import net.luckperms.api.node.metadata.NodeMetadataKey;
 import net.luckperms.api.node.metadata.types.InheritanceOriginMetadata;
 import net.luckperms.api.node.types.InheritanceNode;
 import net.luckperms.api.query.Flag;
@@ -278,6 +279,32 @@ public class NodeMapTest {
         assertEquals(Set.of(a), diff.getRemoved());
 
         assertEquals(Set.of(b, c), map.asSet());
+    }
+
+    @Test
+    public void testSetContentRefreshesMetadata() {
+        NodeMetadataKey<Long> metaKey = NodeMetadataKey.of("row-id", Long.class);
+
+        Node permOld = makeNode("a").toBuilder().withMetadata(metaKey, 1L).build();
+        Node permNew = makeNode("a").toBuilder().withMetadata(metaKey, 2L).build();
+        Node groupOld = makeNode("group.vip").toBuilder().withMetadata(metaKey, 10L).build();
+        Node groupNew = makeNode("group.vip").toBuilder().withMetadata(metaKey, 20L).build();
+
+        NodeMapMutable map = new NodeMapMutable(this.mockHolder, DataType.NORMAL);
+        map.add(permOld);
+        map.add(groupOld);
+
+        Difference<Node> diff = map.setContent(List.of(permNew, groupNew));
+        assertTrue(diff.isEmpty());
+
+        Node storedPerm = map.asList().stream().filter(n -> n.getKey().equals("a")).findFirst().orElseThrow();
+        assertEquals(2L, storedPerm.metadata(metaKey));
+
+        Node storedGroup = map.asList().stream().filter(n -> n.getKey().equals("group.vip")).findFirst().orElseThrow();
+        assertEquals(20L, storedGroup.metadata(metaKey));
+
+        InheritanceNode storedInheritance = map.inheritanceAsList().stream().findFirst().orElseThrow();
+        assertEquals(20L, storedInheritance.metadata(metaKey));
     }
 
     @ParameterizedTest(name = "s={0} w={1} is={2} iw={3}")

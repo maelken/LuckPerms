@@ -861,24 +861,32 @@ public class SqlStorage implements StorageImplementation {
 
     private void updatePermissions(Connection c, String holder, Set<Node> add, Set<Node> delete, String deleteSpecificQuery, String deleteQuery, String insertQuery) throws SQLException {
         if (!delete.isEmpty()) {
-            List<Long> deleteRows = new ArrayList<>(delete.size());
+            List<Node> deleteRows = new ArrayList<>(delete.size());
             List<Node> deleteNodes = new ArrayList<>(delete.size());
             for (Node node : delete) {
                 SqlRowId rowId = node.getMetadata(SqlRowId.KEY).orElse(null);
                 if (rowId != null) {
-                    deleteRows.add(rowId.getRowId());
+                    deleteRows.add(node);
                 } else {
                     deleteNodes.add(node);
                 }
             }
 
             if (!deleteRows.isEmpty()) {
+                int[] results;
                 try (PreparedStatement ps = c.prepareStatement(this.statementProcessor.process(deleteSpecificQuery))) {
-                    for (Long id : deleteRows) {
-                        ps.setLong(1, id);
+                    for (Node node : deleteRows) {
+                        ps.setLong(1, node.metadata(SqlRowId.KEY).getRowId());
                         ps.addBatch();
                     }
-                    ps.executeBatch();
+                    results = ps.executeBatch();
+                }
+
+                // If a row ID delete matched 0 rows (e.g. stale SqlRowId), fall back to property-based delete
+                for (int i = 0; i < results.length; i++) {
+                    if (results[i] == 0) {
+                        deleteNodes.add(deleteRows.get(i));
+                    }
                 }
             }
             if (!deleteNodes.isEmpty()) {

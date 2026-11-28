@@ -37,6 +37,7 @@ import me.lucko.luckperms.common.plugin.LuckPermsPlugin;
 import me.lucko.luckperms.common.util.Predicates;
 import net.luckperms.api.model.data.DataMutateResult;
 import net.luckperms.api.model.data.DataType;
+import net.luckperms.api.node.metadata.NodeMetadataKey;
 import net.luckperms.api.node.types.InheritanceNode;
 import net.luckperms.api.track.DemotionResult;
 import net.luckperms.api.track.PromotionResult;
@@ -46,6 +47,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -355,6 +358,46 @@ public class TrackTest {
         DemotionResult result = track.demote(user, ImmutableContextSetImpl.EMPTY, Predicates.alwaysFalse(), null, true);
         assertEquals(DemotionResult.Status.UNDEFINED_FAILURE, result.getStatus());
         assertTrue(userInheritsGroup(user, "b"));
+    }
+
+    @Test
+    public void testPromoteAndDemotePreserveExpiryWithoutCopyingMetadata() {
+        NodeMetadataKey<Long> metaKey = NodeMetadataKey.of("row-id", Long.class);
+        Instant expiry = Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.SECONDS);
+
+        Track track = new Track("test", this.plugin);
+        this.groupManager.getOrMake("a");
+        this.groupManager.getOrMake("b");
+        track.setGroups(List.of("a", "b"));
+
+        User user = new User(UUID.randomUUID(), this.plugin);
+        user.setNode(DataType.NORMAL, Inheritance.builder("a")
+                .expiry(expiry)
+                .withMetadata(metaKey, 42L)
+                .build(), false);
+
+        PromotionResult promoted = track.promote(user, ImmutableContextSetImpl.EMPTY, Predicates.alwaysTrue(), null, true);
+        assertEquals(PromotionResult.Status.SUCCESS, promoted.getStatus());
+
+        InheritanceNode groupB = user.normalData().inheritanceNodesInContext(ImmutableContextSetImpl.EMPTY)
+                .iterator().next();
+        assertEquals("b", groupB.getGroupName());
+        assertEquals(expiry, groupB.getExpiry());
+        assertTrue(groupB.getMetadata(metaKey).isEmpty());
+
+        // Attach metadata to b, then demote back to a and verify metadata is not copied
+        user.normalData().bypass().setContent(List.of(
+                Inheritance.builder("b").expiry(expiry).withMetadata(metaKey, 99L).build()
+        ));
+
+        DemotionResult demoted = track.demote(user, ImmutableContextSetImpl.EMPTY, Predicates.alwaysTrue(), null, true);
+        assertEquals(DemotionResult.Status.SUCCESS, demoted.getStatus());
+
+        InheritanceNode groupA = user.normalData().inheritanceNodesInContext(ImmutableContextSetImpl.EMPTY)
+                .iterator().next();
+        assertEquals("a", groupA.getGroupName());
+        assertEquals(expiry, groupA.getExpiry());
+        assertTrue(groupA.getMetadata(metaKey).isEmpty());
     }
 
     private static boolean userInheritsGroup(User user, String group) {

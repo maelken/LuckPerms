@@ -102,6 +102,10 @@ public abstract class AbstractNode<N extends ScopedNode<N, B>, B extends NodeBui
         return Optional.ofNullable(value);
     }
 
+    public Map<NodeMetadataKey<?>, Object> getMetadataMap() {
+        return this.metadata;
+    }
+
     @Override
     public boolean hasExpiry() {
         return this.expireAt != 0L;
